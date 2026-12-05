@@ -561,3 +561,23 @@ test('phrase component rows open the normal word popup so their lesson audio can
   assert.equal(harness.audioInstances[0].src, 'https://api.langsly.com/media/pronunciations/hola.mp3');
   assert.equal(harness.speechCalls.length, 0);
 });
+
+test('a word shown in a form other than its row (an, years) speaks what it shows, never the row recording', async () => {
+  // The server may return text that is not the row's own term ("an" for the row
+  // "a", "years" for "year"). The row's recording says the row's term, so the
+  // Listen button uses the browser voice on the shown text instead.
+  const storageData = {
+    apiBase: 'https://api.langsly.com/api',
+    vocabWords: [{ id: 'word_year', term: 'year', pronunciation_audio: '/api/media/assets/audio-year/content/' }],
+  };
+  const harness = createHarness({ storageData });
+  await harness.VocabPopup.showWord(harness.makeSpan({
+    wordId: 'word_year', original: 'años', translation: 'years', termLanguage: 'en', audioUrl: '', shownForm: true,
+  }));
+  const listenButton = harness.document.body.querySelector('.lp-popup-listen');
+  assert.equal(listenButton.classList.contains('lp-popup-listen-fallback'), true);
+  await listenButton.click();
+  await flushMicrotasks();
+  assert.equal(harness.audioInstances.length, 0);
+  assert.deepEqual(harness.speechCalls, [{ text: 'years', lang: 'en' }]);
+});

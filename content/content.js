@@ -1513,6 +1513,11 @@ function requestPendingValidations() {
       }
       const selected = words[0];
       const chineseIsland = isZhTarget(selected);
+      // The server may show a form that is not the row's own term ("an" for the
+      // row "a", "years" for "year"). The row's recording says the row's term,
+      // so such a word has none: Listen speaks the shown text instead.
+      const shownForm = !exactForm && !chineseIsland
+        && String(result.replacement_text).toLocaleLowerCase() !== String(selected.term || '').toLocaleLowerCase();
       // A Chinese island shows the synced reviewed term, nothing else.
       if (chineseIsland && (state.phrase || ids.length !== 1 || result.replacement_text !== selected.term)) return;
       if (chineseIsland) renderChineseIsland(span, selected);
@@ -1543,7 +1548,8 @@ function requestPendingValidations() {
           pinyinStage: effectivePinyinStage(selected),
           contrast: chineseContrast(selected),
         } : null,
-        audioUrl: exactForm ? (result.replacement_text === exactForm.surface ? exactForm.pronunciation_audio || '' : '') : selected.pronunciation_audio || '',
+        audioUrl: exactForm ? (result.replacement_text === exactForm.surface ? exactForm.pronunciation_audio || '' : '') : shownForm ? '' : selected.pronunciation_audio || '',
+        shownForm,
         // Writing practice only ever attaches to a single, whole-word replacement.
         hanziWriting: ids.length === 1 && !state.phrase && !exactForm ? selected.hanzi_writing || null : null,
         grammarForm: !!exactForm,

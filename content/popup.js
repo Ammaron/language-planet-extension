@@ -411,6 +411,9 @@ const VocabPopup = (() => {
       return playAudio('', translation, termLanguage);
     }
     if (state.grammarForm) return 'unavailable';
+    // Shown in a form the row's recording does not say ("an" for the row "a"):
+    // the browser voice says what the page shows.
+    if (state.shownForm) return playAudio('', translation, termLanguage);
 
     // No recording when the page was scanned: a later background sync may have
     // added one, so check the stored words (no network) before the browser voice.
