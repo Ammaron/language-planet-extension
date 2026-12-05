@@ -445,6 +445,7 @@ function resetBudgetsAfterNavigation() {
   zhIslandBudget.reserved = new Set();
   zhIslandBudget.attempts = new Map();
   densityBudget.words = new Map();
+  densityBudget.refusals = new Map();
   scheduleZhRescan();
   if (languageWatching) void startLanguageWatch({ navigated: true });
 }
@@ -456,23 +457,112 @@ function resetBudgetsAfterNavigation() {
 // and one occurrence of each of its words). Counted at scan time, before a
 // span is queued, so a capped occurrence costs no validation budget; reset
 // with the page. Chinese targets use the stricter island limits above instead.
+//
+// A slot is held while its span waits for the server or shows a swap. When the
+// server refuses a candidate (a final keep), the candidate gives its sentence
+// slot and its word uses back and the next candidate in that sentence gets its
+// turn: at most DENSITY_SENTENCE_ATTEMPT_LIMIT per sentence, and a word the
+// server has refused DENSITY_WORD_REFUSAL_LIMIT times on this page is not tried
+// again on it. A refused question is remembered (refusedValidations) and never
+// asked again, whatever rescans the page. Nothing is shown before its answer,
+// so a later candidate appears exactly as the first would have: once.
 const DENSITY_SAME_WORD_LIMIT = 3;
 const DENSITY_SENTENCE_LIMIT = 1;
-let densityBudget = { words: new Map(), sentences: new WeakMap() };
+const DENSITY_SENTENCE_ATTEMPT_LIMIT = 3;
+const DENSITY_WORD_REFUSAL_LIMIT = 3;
+const DENSITY_RESCAN_DELAY_MS = 400;
+// Past this many remembered refusals a refusal holds its slot again, as in
+// 0.2.15: a question that cannot be remembered must not be asked twice.
+const REFUSED_VALIDATIONS_LIMIT = 2000;
+const newDensityBudget = () => ({ words: new Map(), sentences: new WeakMap(), refusals: new Map(), skipped: new Set() });
+let densityBudget = newDensityBudget();
+// Questions the server refused, as the validation request key. Kept for the
+// life of the page, across restores and syncs; cleared when the account signs out.
+const refusedValidations = new Set();
+let densityRescanTimer = null;
+const densityRescanBlocks = new Set();
 
+// The slot an occurrence takes, or null when it is over a limit.
 function densityAllowed(textNode, words, context) {
   const parent = textNode.parentElement;
-  if (!parent || !context || !context.sentence) return false;
+  if (!parent || !context || !context.sentence) return null;
   const block = parent.closest(BLOCK_SELECTOR) || parent;
   const ids = [...new Set(words.map(word => String(word.id)))];
-  if (ids.some(id => (densityBudget.words.get(id) || 0) >= DENSITY_SAME_WORD_LIMIT)) return false;
+  if (ids.some(id => (densityBudget.refusals.get(id) || 0) >= DENSITY_WORD_REFUSAL_LIMIT)) return null;
   const sentenceKey = String(context.sentence);
   const blockSentences = densityBudget.sentences.get(block) || new Map();
-  if ((blockSentences.get(sentenceKey) || 0) >= DENSITY_SENTENCE_LIMIT) return false;
+  const sentence = blockSentences.get(sentenceKey) || { held: 0, attempts: 0 };
+  if (sentence.attempts >= DENSITY_SENTENCE_ATTEMPT_LIMIT) return null;
+  if (ids.some(id => (densityBudget.words.get(id) || 0) >= DENSITY_SAME_WORD_LIMIT) || sentence.held >= DENSITY_SENTENCE_LIMIT) {
+    // A refusal elsewhere may free this slot: look at the block again then.
+    densityBudget.skipped.add(block);
+    return null;
+  }
   for (const id of ids) densityBudget.words.set(id, (densityBudget.words.get(id) || 0) + 1);
-  blockSentences.set(sentenceKey, (blockSentences.get(sentenceKey) || 0) + 1);
+  sentence.held += 1;
+  sentence.attempts += 1;
+  blockSentences.set(sentenceKey, sentence);
   densityBudget.sentences.set(block, blockSentences);
-  return true;
+  return { budget: densityBudget, words: densityBudget.words, block, sentence, ids };
+}
+
+// Gives a slot back. `attempted` keeps the attempt counted (the server answered);
+// without it the occurrence never left the page (a question already refused).
+function releaseDensity(slot, { attempted }) {
+  if (!slot || slot.budget !== densityBudget) return;
+  slot.sentence.held = Math.max(0, slot.sentence.held - 1);
+  if (!attempted) slot.sentence.attempts = Math.max(0, slot.sentence.attempts - 1);
+  // In-app navigation started the word counts over: nothing of this slot is in them.
+  if (slot.words !== densityBudget.words) return;
+  for (const id of slot.ids) densityBudget.words.set(id, Math.max(0, (densityBudget.words.get(id) || 0) - 1));
+}
+
+function validationItemOf(state) {
+  return {
+    validation_version: state.validationVersion || 2,
+    sentence: String(state.sentence || ''),
+    matched_text: state.original,
+    match_offset: Number(state.offset),
+    candidate_ids: state.candidates,
+    component_ids: state.components,
+    component_candidate_ids: state.componentCandidates,
+    proposed_replacement: state.proposed,
+    source_language: state.sourceLanguage,
+    target_language: state.targetLanguage,
+    phrase: state.phrase,
+  };
+}
+const validationKeyOf = state => JSON.stringify(validationItemOf(state));
+
+// The server refused this span's question: remember it, give the slot back and
+// let the sentence (and anything the slot kept out) try again shortly.
+function noteRefusal(span, state) {
+  const slot = state.densitySlot;
+  if (!slot || slot.budget !== densityBudget || refusedValidations.size >= REFUSED_VALIDATIONS_LIMIT) return;
+  refusedValidations.add(validationKeyOf(state));
+  for (const id of slot.ids) densityBudget.refusals.set(id, (densityBudget.refusals.get(id) || 0) + 1);
+  releaseDensity(slot, { attempted: true });
+  densityRescanBlocks.add(slot.block);
+  for (const block of densityBudget.skipped) densityRescanBlocks.add(block);
+  densityBudget.skipped.clear();
+  scheduleDensityRescan();
+}
+
+function scheduleDensityRescan() {
+  if (densityRescanTimer) return;
+  densityRescanTimer = setTimeout(() => {
+    densityRescanTimer = null;
+    const blocks = [...densityRescanBlocks];
+    densityRescanBlocks.clear();
+    if (!extensionActive) return;
+    for (const block of blocks) if (block.isConnected) processNode(block);
+  }, DENSITY_RESCAN_DELAY_MS);
+}
+
+function cancelDensityRescan() {
+  if (densityRescanTimer) clearTimeout(densityRescanTimer);
+  densityRescanTimer = null;
+  densityRescanBlocks.clear();
 }
 
 function recentTapCount(wordId) {
@@ -1014,9 +1104,19 @@ function replaceInTextNode(textNode) {
     if (!allowed) {
       fragment.appendChild(document.createTextNode(event.type === 'single' ? event.data.original : event.data.sourceText));
     } else {
-      const node = event.type === 'single'
+      let node = event.type === 'single'
         ? buildPendingSingleSpan(event.data, domain, event.context)
         : buildPendingPhraseSpan(event.data, text, domain, event.context);
+      if (!chineseIsland) {
+        // A question the server already refused is never asked again; its slot
+        // goes to the next candidate.
+        if (!privateState.has(node) || refusedValidations.has(validationKeyOf(getPrivate(node)))) {
+          releaseDensity(allowed, { attempted: false });
+          node = document.createTextNode(event.type === 'single' ? event.data.original : event.data.sourceText);
+        } else {
+          setPrivate(node, { densitySlot: allowed });
+        }
+      }
       if (privateState.has(node)) {
         queuedSwap = true;
         if (chineseIsland) {
@@ -1338,25 +1438,14 @@ function requestPendingValidations() {
     }
     const attempts = (state.validationAttempts || 0) + 1;
     setPrivate(span, { validationQueued: true, validationAttempts: attempts });
-    const item = {
-      item_id: String(++validationSequence),
-      validation_version: state.validationVersion || 2,
-      sentence: String(state.sentence || ''),
-      matched_text: state.original,
-      match_offset: Number(state.offset),
-      candidate_ids: state.candidates,
-      component_ids: state.components,
-      component_candidate_ids: state.componentCandidates,
-      proposed_replacement: state.proposed,
-      source_language: state.sourceLanguage,
-      target_language: state.targetLanguage,
-      phrase: state.phrase,
-    };
+    const item = { item_id: String(++validationSequence), ...validationItemOf(state) };
     const generation = lifecycleGeneration;
     const revision = vocabularyRevision;
     const original = state.original;
     let stale = false;
     let deferred = false;
+    // The server answered this question with a final keep.
+    let refused = false;
     const editObserver = new MutationObserver(mutations => {
       if (mutations.some(mutation => {
         const element = mutation.target.nodeType === Node.TEXT_NODE
@@ -1400,8 +1489,12 @@ function requestPendingValidations() {
         deferred = attempts < VALIDATION_MAX_ATTEMPTS;
         return;
       }
-      if (result.item_id !== item.item_id || result.validation_version !== item.validation_version
-        || result?.decision !== 'replace' || !result.replacement_text) return;
+      if (result.item_id !== item.item_id || result.validation_version !== item.validation_version) return;
+      if (result.decision === 'keep') {
+        refused = true;
+        return;
+      }
+      if (result?.decision !== 'replace' || !result.replacement_text) return;
       const ids = Array.isArray(result.vocabulary_ids) ? result.vocabulary_ids.map(String) : [];
       if (!ids.length || ids.some(id => !state.candidates.map(String).includes(id))) return;
       const words = ids.map(id => matcher.wordsById.get(id));
@@ -1489,6 +1582,7 @@ function requestPendingValidations() {
         scheduleValidationRetry();
         return;
       }
+      if (refused) noteRefusal(span, state);
       restorePendingSpan(span, original);
     });
   }
@@ -1628,7 +1722,8 @@ function restoreOriginalPageText() {
   cancelZhRescan();
   stopNearViewportWatch();
   zhIslandBudget = newZhIslandBudget();
-  densityBudget = { words: new Map(), sentences: new WeakMap() };
+  cancelDensityRescan();
+  densityBudget = newDensityBudget();
   budgetPage = currentBudgetPage();
   ownElements('.lp-validation-pending').forEach((element) => {
     if (!element.parentNode) return;
@@ -1681,6 +1776,7 @@ function stopDocumentWork({ loggedOut = false } = {}) {
   window.removeEventListener('beforeunload', flushEncounterBuffer);
   if (loggedOut) {
     automaticEncounterWordIds.clear();
+    refusedValidations.clear();
     stopSafetyController();
   }
 }
