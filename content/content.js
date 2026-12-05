@@ -927,11 +927,13 @@ function runProcessNode(root, complete) {
   function processBatch(deadline) {
     if (stoppedOrUnsafe()) { complete(); return; }
     let processed = 0;
-    while (index < textNodes.length && (processed === 0 || deadline.timeRemaining() > 3)) {
-      replaceInTextNode(textNodes[index]);
-      index++;
-      processed++;
-    }
+    withBlockReadings(() => {
+      while (index < textNodes.length && (processed === 0 || deadline.timeRemaining() > 3)) {
+        replaceInTextNode(textNodes[index]);
+        index++;
+        processed++;
+      }
+    });
     if (index < textNodes.length) {
       scheduleIdleWork(processBatch);
     } else {
@@ -944,7 +946,9 @@ function runProcessNode(root, complete) {
   const fallbackProcessBatch = () => {
     if (stoppedOrUnsafe()) { complete(); return; }
     const end = Math.min(index + 20, textNodes.length);
-    while (index < end) replaceInTextNode(textNodes[index++]);
+    withBlockReadings(() => {
+      while (index < end) replaceInTextNode(textNodes[index++]);
+    });
     if (index < textNodes.length) scheduleScanTimeout(fallbackProcessBatch);
     else { requestPendingValidations(); complete(); }
   };
@@ -1040,9 +1044,35 @@ function replaceInTextNode(textNode) {
   textNode.parentNode.replaceChild(fragment, textNode);
 }
 
-function sentenceContextForNode(textNode, matchStart) {
-  const blockSelector = BLOCK_SELECTOR;
-  const block = textNode.parentElement.closest(blockSelector) || textNode.parentElement;
+// ─── Sentence context ────────────────────────────
+// What bounds the work is the sentence that is sent and one walk of each block,
+// not the block's length (until 0.2.15 a block over 500 characters gave no
+// sentence at all, so long paragraphs never swapped). The server accepts a
+// sentence of at most 500 characters; a longer one is never sent, because one
+// failing item rejects its whole batch. A block is read once per scan batch,
+// however many words in it match. A block over BLOCK_TEXT_LIMIT characters
+// (a page with no paragraph markup) is not read at all.
+const BLOCK_TEXT_LIMIT = 10_000;
+const SENTENCE_TEXT_LIMIT = 500;
+const SENTENCE_END = /[.!?。！？\n]/;
+// Block readings of the scan batch that is running; null outside one. Only this
+// script changes the page during a batch, and a swapped word reads as its
+// original text, so a reading stays true for the rest of the batch.
+let blockReadings = null;
+
+function withBlockReadings(work) {
+  blockReadings = new Map();
+  try {
+    work();
+  } finally {
+    blockReadings = null;
+  }
+}
+
+// The block's text as a reader sees it, and where each of its text nodes starts.
+// Null when no word in the block may be sent: hidden text anywhere in it, code
+// or form elements, editable text, a nested block, or too much text.
+function readBlock(block) {
   if (!block || block.querySelector('script,style,code,pre,input,textarea,select,button,[contenteditable]')) return null;
   if (elementIsHidden(block)) return null;
   // A word this script already swapped reads as its original page text, so a
@@ -1054,28 +1084,58 @@ function sentenceContextForNode(textNode, matchStart) {
     if (node.nodeType === Node.TEXT_NODE) return NodeFilter.FILTER_ACCEPT;
     return node.hasAttribute(LP_PROCESSED) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
   });
-  let combined = '';
-  let position = -1;
+  const parts = [];
+  const starts = new Map();
+  let length = 0;
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     if (node.nodeType !== Node.TEXT_NODE) {
       const original = getPrivate(node).original;
       const host = node.parentElement;
-      if (typeof original !== 'string' || !host || (host !== block && host.closest(blockSelector) !== block)) return null;
+      if (typeof original !== 'string' || !host || (host !== block && host.closest(BLOCK_SELECTOR) !== block)) return null;
       if (original.trim() && host !== block && elementIsHidden(host)) return null;
-      combined += original;
-      if (combined.length > 500) return null;
+      parts.push(original);
+      length += original.length;
+      if (length > BLOCK_TEXT_LIMIT) return null;
       continue;
     }
     const parent = node.parentElement;
     if (!parent || parent.closest(`[${LP_PROCESSED}]`) || SKIP_TAGS.has(parent.tagName)
-      || parent.isContentEditable || (parent !== block && parent.closest(blockSelector) !== block)) return null;
+      || parent.isContentEditable || (parent !== block && parent.closest(BLOCK_SELECTOR) !== block)) return null;
     // A hidden piece anywhere in the block would leak into the sentence: skip the block.
     if (node.textContent.trim() && parent !== block && elementIsHidden(parent)) return null;
-    if (node === textNode) position = combined.length + matchStart;
-    combined += node.textContent;
-    if (combined.length > 500) return null;
+    starts.set(node, length);
+    parts.push(node.textContent);
+    length += node.textContent.length;
+    if (length > BLOCK_TEXT_LIMIT) return null;
   }
-  return position < 0 ? null : matcher._extractSentence(combined, position);
+  return { text: parts.join(''), starts };
+}
+
+// The sentence around position, cut exactly as matcher._extractSentence cuts
+// it, looking at most SENTENCE_TEXT_LIMIT characters either way. Null when the
+// sentence is longer than that.
+function boundedSentence(text, position) {
+  const from = Math.max(0, position - SENTENCE_TEXT_LIMIT - 1);
+  const to = Math.min(text.length, position + SENTENCE_TEXT_LIMIT + 1);
+  let start = position;
+  while (start > from && !SENTENCE_END.test(text[start - 1])) start--;
+  if (start === from && from > 0 && !SENTENCE_END.test(text[from - 1])) return null;
+  let end = position;
+  while (end < to && !SENTENCE_END.test(text[end])) end++;
+  if (end === to && to < text.length) return null;
+  const context = matcher._extractSentence(text.slice(start, Math.min(text.length, end + 1)), position - start);
+  return context.sentence.length > SENTENCE_TEXT_LIMIT ? null : context;
+}
+
+function sentenceContextForNode(textNode, matchStart) {
+  const block = textNode.parentElement.closest(BLOCK_SELECTOR) || textNode.parentElement;
+  let reading = blockReadings ? blockReadings.get(block) : undefined;
+  if (reading === undefined) {
+    reading = readBlock(block);
+    if (blockReadings) blockReadings.set(block, reading);
+  }
+  if (!reading || !reading.starts.has(textNode)) return null;
+  return boundedSentence(reading.text, reading.starts.get(textNode) + matchStart);
 }
 
 function displaySingleTerm(term, original) {
