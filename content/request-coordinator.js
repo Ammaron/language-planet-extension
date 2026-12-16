@@ -57,8 +57,10 @@ globalThis.LangslyRequestCoordinator = (() => {
     return { request, cancel, snapshot };
   }
 
-  function createBatchCoordinator({ send, keyOf = null, maxBatch = 20, maxPerWindow = 60, windowMs = 60_000 }) {
+  function createBatchCoordinator({ send, keyOf = null, maxBatch = 20, maxPerWindow = 60, windowMs = 60_000, minGapMs = 0 }) {
     const queue = [];
+    let lastSentAt = -Infinity;
+    let gapTimer = null;
     const pending = new Map();
     let inFlight = false;
     let generation = 0;
@@ -68,8 +70,15 @@ globalThis.LangslyRequestCoordinator = (() => {
       acceptedAt = acceptedAt.filter((timestamp) => now - timestamp < windowMs);
     }
 
+    // minGapMs: the least time between two sends. What arrives meanwhile shares the next batch.
     function pump() {
-      if (inFlight || queue.length === 0) return;
+      if (inFlight || gapTimer || queue.length === 0) return;
+      const wait = lastSentAt + minGapMs - Date.now();
+      if (wait > 0) {
+        gapTimer = setTimeout(() => { gapTimer = null; lastSentAt = -Infinity; pump(); }, wait);
+        return;
+      }
+      if (minGapMs > 0) lastSentAt = Date.now();
       const batch = queue.splice(0, maxBatch);
       const batchGeneration = generation;
       inFlight = true;

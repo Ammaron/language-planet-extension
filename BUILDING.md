@@ -1,4 +1,4 @@
-# Building Langsly Vocab Pass 0.2.16
+# Building Langsly Vocab Pass 0.2.17
 
 Use Node.js 24.13.1 and the exact dependencies in `package-lock.json`.
 

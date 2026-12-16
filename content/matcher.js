@@ -224,6 +224,19 @@ class VocabMatcher {
     });
   }
 
+  // A block that was scanned before holds its sentence in several text nodes, so
+  // the neighbours the checks above look at may sit in another node. The same
+  // checks against the whole sentence.
+  fitsSentence(match, sentence, offset) {
+    const placed = { ...match, start: offset, end: offset + match.original.length };
+    if (this.isChineseSource(match.word)) return true;
+    if (!this.isWordBoundary(sentence, offset, match.original.length, match.matchedForm)) return false;
+    if (this.isChineseTarget(match.word)) {
+      return this.withoutGluedChineseWords(this.withoutCountedChineseNouns([placed], sentence), sentence).length > 0;
+    }
+    return !this.isFormulaUsedInsideSentence(sentence, { ...placed, entry: { word: match.word, key: match.matchedForm } });
+  }
+
   // "three books" needs a measure word (三本书); an island would prime 三书.
   // Skip a Chinese noun right after an English number or quantity word.
   withoutCountedChineseNouns(matches, text) {

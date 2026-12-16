@@ -936,6 +936,8 @@ async function syncVocabulary() {
     pageTextLanguage: dominantPageTextLanguage(words, sourceLanguage),
     syncStatus: sourceReady ? 'success' : 'source_unavailable',
     subscriptionRequired: false,
+    // The server answers free_only questions: pages then swap every word it approves for free.
+    freeOnlyChecks: data.free_only_checks === true,
   }, generation, sourceRevision, syncRevision);
   if (!stored) return;
   // Changed words make every page start over; let them validate again right
@@ -944,7 +946,10 @@ async function syncVocabulary() {
   const zhPageChanged = await syncChinesePageWords({
     sourceLanguage, apiBase, level, generation, sourceRevision, syncRevision,
   });
-  if (vocabularyChanged || zhPageChanged) _resetAutomaticBudget('disambiguate');
+  if (vocabularyChanged || zhPageChanged) {
+    _resetAutomaticBudget('disambiguate');
+    _resetAutomaticBudget('disambiguate_free');
+  }
 
   const isCurrent = () => generation === authGeneration
     && sourceRevision === sourceGeneration && syncRevision === vocabularySyncGeneration;
@@ -1667,7 +1672,10 @@ browser.runtime.onMessage.addListener((message, sender) => {
     return (async () => {
       const generation = authGeneration;
       const items = Array.isArray(message.items) ? message.items.slice(0, 20) : [];
-      if (!items.length || !_consumeAutomaticBudget(sender, 'disambiguate', items.length, 240, 1200)) {
+      // Free questions cost no money and have their own, larger allowance.
+      const free = items.every(item => item && item.free_only === true);
+      if (!items.length || !(free ? _consumeAutomaticBudget(sender, 'disambiguate_free', items.length, 1000, 3000)
+        : _consumeAutomaticBudget(sender, 'disambiguate', items.length, 240, 1200))) {
         return { results: [], error: 'quota_exceeded' };
       }
       try {

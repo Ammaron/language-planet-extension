@@ -68,8 +68,8 @@ test('the caps are constants in content.js, applied before a span is queued, and
   const content = await readFile(new URL('../content/content.js', import.meta.url), 'utf8');
   assert.match(content, /const DENSITY_SAME_WORD_LIMIT = 3;/);
   assert.match(content, /const DENSITY_SENTENCE_LIMIT = 1;/);
-  // Counted in replaceInTextNode, before buildPending*Span, never in the matcher.
-  assert.match(content, /densityAllowed\(textNode,[\s\S]{0,400}buildPendingSingleSpan\(/);
+  // Counted in replaceInTextNode, before the paid span is built, never in the matcher.
+  assert.match(content, /densityAllowed\(textNode,[\s\S]{0,400}buildPendingSpan\(/);
   assert.match(content, /function restoreOriginalPageText\(\) \{[\s\S]{0,160}densityBudget = newDensityBudget\(\);/);
   assert.match(content, /const newDensityBudget = \(\) => \(\{ words: new Map\(\), sentences: new WeakMap\(\),/);
   const matcher = await readFile(new URL('../content/matcher.js', import.meta.url), 'utf8');

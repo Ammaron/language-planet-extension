@@ -226,7 +226,7 @@ function scheduleChinesePageRechecks(zhPageWords) {
     vocabularySignature = vocabularySignatureOf(zhList);
     cancelValidationRetry();
     vocabularyRevision += 1;
-    validationCoordinator.cancel();
+    cancelValidations();
     restoreOriginalPageText();
     stopLanguageWatch();
     matcher = new VocabMatcher(zhList, { rotationSalt });
@@ -244,13 +244,20 @@ function ownBlockText(block) {
   return text;
 }
 
-function zhIslandAllowed(textNode, match, context) {
+// English text with no Chinese of its own around it: where an island may go at all.
+function zhTextAllowed(textNode, context) {
   const parent = textNode.parentElement;
   if (!parent || !context || zhForeignPage || zhLanguageHold) return false;
   const marked = parent.closest('[lang]');
   if (marked && !ENGLISH_LANGUAGE_TAG.test(marked.getAttribute('lang') || '')) return false;
+  return !CJK_TEXT.test(ownBlockText(parent.closest(BLOCK_SELECTOR) || parent));
+}
+
+// A slot for a question that may cost money. Free questions never come here.
+function zhIslandAllowed(textNode, match, context) {
+  if (!zhTextAllowed(textNode, context)) return false;
+  const parent = textNode.parentElement;
   const block = parent.closest(BLOCK_SELECTOR) || parent;
-  if (CJK_TEXT.test(ownBlockText(block))) return false;
   const wordId = String(match.word.id);
   const sentenceKey = String(context.sentence);
   const screen = zhScreenOf(block);
@@ -331,7 +338,7 @@ function clearChineseWordsFromPage() {
   if (ownElements('.lp-zh-island, .lp-validation-pending').length === 0) return;
   cancelValidationRetry();
   vocabularyRevision += 1;
-  validationCoordinator.cancel();
+  cancelValidations();
   restoreOriginalPageText();
 }
 
@@ -450,7 +457,55 @@ function resetBudgetsAfterNavigation() {
   if (languageWatching) void startLanguageWatch({ navigated: true });
 }
 
-// ─── Replacement density (every target language) ───
+// ─── Free first, limits for paid checks only ─────
+// Every word near the screen is asked about with free_only: the server answers
+// from its free rules and stored decisions and never pays. Everything it
+// approves is swapped, however often the word appears. Only a word it answers
+// with needs_paid_check goes on to the limits below, as a paid question.
+// A server that does not know free_only (the sync reply says so) gets the
+// limits for every word, as up to 0.2.16.
+const NEEDS_PAID_CHECK = 'needs_paid_check';
+let freeChecks = false;
+// Questions the free rules could not answer, as the validation request key.
+const paidQuestions = new Set();
+
+function plainEvent(event) {
+  return document.createTextNode(event.type === 'single' ? event.data.original : event.data.sourceText);
+}
+
+function buildPendingSpan(event, text, domain) {
+  return event.type === 'single'
+    ? buildPendingSingleSpan(event.data, domain, event.context)
+    : buildPendingPhraseSpan(event.data, text, domain, event.context);
+}
+
+// The span for a free question; plain text when the word may not be swapped
+// here; null when only a paid check can decide it.
+function buildFreeSpan(event, textNode, text, domain, chineseIsland) {
+  const { context } = event;
+  if (!context || (chineseIsland && !zhTextAllowed(textNode, context))) return plainEvent(event);
+  if (event.type === 'single' && !matcher.fitsSentence(event.data, context.sentence, context.offset)) return plainEvent(event);
+  const span = buildPendingSpan(event, text, domain);
+  if (!privateState.has(span)) return span;
+  const key = validationKeyOf(getPrivate(span));
+  if (refusedValidations.has(key)) return plainEvent(event);
+  if (paidQuestions.has(key)) return null;
+  setPrivate(span, { free: true });
+  return span;
+}
+
+// The free rules answered: never (remembered, so no later scan asks again), or
+// not for free (the block is scanned again, where the paid limits apply).
+function noteFreeKeep(span, state, needsPaid) {
+  const memory = needsPaid ? paidQuestions : refusedValidations;
+  if (memory.size >= REFUSED_VALIDATIONS_LIMIT) return;
+  memory.add(validationKeyOf(state));
+  if (!needsPaid || !span.parentElement) return;
+  densityRescanBlocks.add(span.parentElement.closest(BLOCK_SELECTOR) || span.parentElement);
+  scheduleDensityRescan();
+}
+
+// ─── Replacement density (paid checks) ───────────
 // A learner with "you" in the list should not see every "you" on the page
 // swapped: at most DENSITY_SAME_WORD_LIMIT occurrences of one word per page
 // and DENSITY_SENTENCE_LIMIT swaps per sentence (a phrase counts as one swap
@@ -473,7 +528,7 @@ const DENSITY_WORD_REFUSAL_LIMIT = 3;
 const DENSITY_RESCAN_DELAY_MS = 400;
 // Past this many remembered refusals a refusal holds its slot again, as in
 // 0.2.15: a question that cannot be remembered must not be asked twice.
-const REFUSED_VALIDATIONS_LIMIT = 2000;
+const REFUSED_VALIDATIONS_LIMIT = 5000;
 const newDensityBudget = () => ({ words: new Map(), sentences: new WeakMap(), refusals: new Map(), skipped: new Set() });
 let densityBudget = newDensityBudget();
 // Questions the server refused, as the validation request key. Kept for the
@@ -615,6 +670,8 @@ function renderChineseIsland(span, word) {
 
 function revertIsland(island) {
   if (!island.parentNode) return;
+  // Its neighbour keeps it out of this sentence for good: do not ask again.
+  if (refusedValidations.size < REFUSED_VALIDATIONS_LIMIT) refusedValidations.add(validationKeyOf(getPrivate(island)));
   island.parentNode.replaceChild(document.createTextNode(getPrivate(island).original || island.textContent), island);
   scheduleZhRescan();
 }
@@ -703,19 +760,27 @@ const pendingScanRoots = [];
 const scanIdleHandles = new Set();
 const scanTimeoutHandles = new Set();
 const automaticEncounterWordIds = new Set();
-const validationCoordinator = LangslyRequestCoordinator.createBatchCoordinator({
-  maxBatch: 20,
-  maxPerWindow: 240,
-  windowMs: 60_000,
-  keyOf: ({ item_id, ...item }) => JSON.stringify(item),
-  send: (items) => browser.runtime.sendMessage({ type: 'VALIDATE_REPLACEMENTS', items })
+// A pending word that could not be judged yet (budget, rate limit, slow
+// validator) keeps showing its original text and is asked about again later.
+const VALIDATION_RETRY_MIN_MS = 2000;
+const VALIDATION_RETRY_MAX_MS = 30_000;
+const VALIDATION_MAX_ATTEMPTS = 6;
+// Free and paid questions wait in separate lanes: a slow, failing or exhausted
+// paid validator never holds up a word the free rules can decide.
+// notBefore: the earliest time the server allows this lane's next request.
+const newLane = () => ({ coordinator: null, timer: null, delay: VALIDATION_RETRY_MIN_MS, notBefore: 0, dueAt: 0 });
+const paidLane = newLane();
+const freeLane = newLane();
+const LANES = [freeLane, paidLane];
+const laneOf = state => state.free ? freeLane : paidLane;
+const validationSender = lane => (items) => browser.runtime.sendMessage({ type: 'VALIDATE_REPLACEMENTS', items })
     .then(response => {
       const byId = new Map((response && Array.isArray(response.results) ? response.results : [])
         .map(result => [result.item_id, result]));
       // Rate limited (HTTP 429): the server said when to come back. Nothing
       // unjudged in this batch spends an attempt.
       const retryAfterMs = Number(response?.retryAfterMs);
-      if (retryAfterMs > 0) validationRetryNotBefore = Math.max(validationRetryNotBefore, Date.now() + retryAfterMs);
+      if (retryAfterMs > 0) lane.notBefore = Math.max(lane.notBefore, Date.now() + retryAfterMs);
       // The server rejected the request itself (HTTP 400), or access lapsed
       // (HTTP 402, the worker is stopping the page): every unjudged item is final.
       const unjudged = retryAfterMs > 0 ? { error: 'retry_after' }
@@ -724,20 +789,23 @@ const validationCoordinator = LangslyRequestCoordinator.createBatchCoordinator({
       // judged in full restarts the retry delay, a partial one (or one with
       // keeps the server may answer again) keeps it.
       const settled = items.every(item => byId.has(item.item_id) && !byId.get(item.item_id).retryable);
-      if (settled) validationRetryDelay = VALIDATION_RETRY_MIN_MS;
+      if (settled) lane.delay = VALIDATION_RETRY_MIN_MS;
       return items.map(item => byId.get(item.item_id) || (unjudged ? { item_id: item.item_id, ...unjudged } : null));
-    }),
+    });
+const validationKey = ({ item_id, ...item }) => JSON.stringify(item);
+const validationCoordinator = LangslyRequestCoordinator.createBatchCoordinator({
+  maxBatch: 20, maxPerWindow: 240, windowMs: 60_000, keyOf: validationKey, send: validationSender(paidLane),
 });
-// A pending word that could not be judged yet (budget, rate limit, slow
-// validator) keeps showing its original text and is asked about again later.
-const VALIDATION_RETRY_MIN_MS = 2000;
-const VALIDATION_RETRY_MAX_MS = 30_000;
-const VALIDATION_MAX_ATTEMPTS = 6;
-let validationRetryTimer = null;
-let validationRetryDelay = VALIDATION_RETRY_MIN_MS;
-// Earliest time the server allows the next validation request (Retry-After).
-let validationRetryNotBefore = 0;
-let validationRetryDueAt = 0;
+// The server takes one request a second; a screenful goes out in one or two.
+const freeValidationCoordinator = LangslyRequestCoordinator.createBatchCoordinator({
+  maxBatch: 20, maxPerWindow: 1000, windowMs: 60_000, minGapMs: 1000, keyOf: validationKey, send: validationSender(freeLane),
+});
+paidLane.coordinator = validationCoordinator;
+freeLane.coordinator = freeValidationCoordinator;
+function cancelValidations() {
+  validationCoordinator.cancel();
+  freeValidationCoordinator.cancel();
+}
 let vocabularySignature = '';
 // Key-order independent: browser.storage hands objects back with sorted keys.
 // Signed audio URLs change on every sync; a fresh signature alone is not a
@@ -860,7 +928,9 @@ async function runInit(generation) {
   }
 
   const { vocabWords: storedWords, vocabWordsZhPage, rotation_salt } = await browser.storage.local.get(['vocabWords', 'vocabWordsZhPage', 'rotation_salt']);
+  const { freeOnlyChecks } = await browser.storage.local.get('freeOnlyChecks');
   if (generation !== lifecycleGeneration) return;
+  freeChecks = freeOnlyChecks === true;
   const hasUsualWords = Array.isArray(storedWords) && storedWords.length > 0;
   if (!hasUsualWords && chinesePageListOf(vocabWordsZhPage).length === 0) {
     enterUnavailable();
@@ -1096,23 +1166,29 @@ function replaceInTextNode(textNode) {
       fragment.appendChild(document.createTextNode(text.substring(lastEnd, event.start)));
     }
 
-    // Over the page's density (or island) budget: plain text, never queued.
     const chineseIsland = event.type === 'single' && isZhTarget(event.data.word);
+    const freeNode = freeChecks ? buildFreeSpan(event, textNode, text, domain, chineseIsland) : null;
+    if (freeNode) {
+      if (privateState.has(freeNode)) queuedSwap = true;
+      fragment.appendChild(freeNode);
+      lastEnd = event.end;
+      continue;
+    }
+
+    // Over the page's density (or island) budget: plain text, never queued.
     const allowed = chineseIsland
       ? zhIslandAllowed(textNode, event.data, event.context)
       : densityAllowed(textNode, event.type === 'single' ? [event.data.word] : event.data.matches.map(match => match.word), event.context);
     if (!allowed) {
-      fragment.appendChild(document.createTextNode(event.type === 'single' ? event.data.original : event.data.sourceText));
+      fragment.appendChild(plainEvent(event));
     } else {
-      let node = event.type === 'single'
-        ? buildPendingSingleSpan(event.data, domain, event.context)
-        : buildPendingPhraseSpan(event.data, text, domain, event.context);
+      let node = buildPendingSpan(event, text, domain);
       if (!chineseIsland) {
         // A question the server already refused is never asked again; its slot
         // goes to the next candidate.
         if (!privateState.has(node) || refusedValidations.has(validationKeyOf(getPrivate(node)))) {
           releaseDensity(allowed, { attempted: false });
-          node = document.createTextNode(event.type === 'single' ? event.data.original : event.data.sourceText);
+          node = plainEvent(event);
         } else {
           setPrivate(node, { densitySlot: allowed });
         }
@@ -1193,6 +1269,7 @@ function readBlock(block) {
       const host = node.parentElement;
       if (typeof original !== 'string' || !host || (host !== block && host.closest(BLOCK_SELECTOR) !== block)) return null;
       if (original.trim() && host !== block && elementIsHidden(host)) return null;
+      starts.set(node, length);
       parts.push(original);
       length += original.length;
       if (length > BLOCK_TEXT_LIMIT) return null;
@@ -1225,6 +1302,16 @@ function boundedSentence(text, position) {
   if (end === to && to < text.length) return null;
   const context = matcher._extractSentence(text.slice(start, Math.min(text.length, end + 1)), position - start);
   return context.sentence.length > SENTENCE_TEXT_LIMIT ? null : context;
+}
+
+// Whether the page still says what was asked about this waiting word. Other
+// words settling in the same block change the block, not the sentence.
+function sentenceUnchanged(span, state) {
+  const parent = span.parentElement;
+  const reading = parent && matcher ? readBlock(parent.closest(BLOCK_SELECTOR) || parent) : null;
+  if (!reading || !reading.starts.has(span)) return false;
+  const context = boundedSentence(reading.text, reading.starts.get(span));
+  return !!context && context.sentence === state.sentence && context.offset === state.offset;
 }
 
 function sentenceContextForNode(textNode, matchStart) {
@@ -1332,31 +1419,33 @@ function viewportDistance(element) {
   return rect.top > height ? rect.top - height : 0;
 }
 
-function scheduleValidationRetry() {
+function scheduleValidationRetry(lane) {
   if (!extensionActive) return;
   const now = Date.now();
   // The server's Retry-After (429) overrides the local backoff.
-  const delay = Math.max(validationRetryDelay, validationCoordinator.msUntilCapacity(), validationRetryNotBefore - now);
-  if (validationRetryTimer) {
+  const delay = Math.max(lane.delay, lane.coordinator.msUntilCapacity(), lane.notBefore - now);
+  if (lane.timer) {
     // A pending timer stands unless the server asked for a later time.
-    if (validationRetryNotBefore <= validationRetryDueAt) return;
-    clearTimeout(validationRetryTimer);
+    if (lane.notBefore <= lane.dueAt) return;
+    clearTimeout(lane.timer);
   } else {
-    validationRetryDelay = Math.min(validationRetryDelay * 2, VALIDATION_RETRY_MAX_MS);
+    lane.delay = Math.min(lane.delay * 2, VALIDATION_RETRY_MAX_MS);
   }
-  validationRetryDueAt = now + delay;
-  validationRetryTimer = setTimeout(() => {
-    validationRetryTimer = null;
+  lane.dueAt = now + delay;
+  lane.timer = setTimeout(() => {
+    lane.timer = null;
     // Hidden tabs resume from handleVisibilityChange.
     if (extensionActive && !document.hidden) requestPendingValidations();
   }, delay);
 }
 
 function cancelValidationRetry() {
-  if (validationRetryTimer) clearTimeout(validationRetryTimer);
-  validationRetryTimer = null;
-  validationRetryDueAt = 0;
-  validationRetryDelay = VALIDATION_RETRY_MIN_MS;
+  for (const lane of LANES) {
+    if (lane.timer) clearTimeout(lane.timer);
+    lane.timer = null;
+    lane.dueAt = 0;
+    lane.delay = VALIDATION_RETRY_MIN_MS;
+  }
 }
 
 // Mirror of the server's span check (serializers: the sentence must contain
@@ -1411,22 +1500,26 @@ function restorePendingSpan(span, original) {
 }
 
 function requestPendingValidations() {
+  const waiting = ownElements('.lp-validation-pending').filter(span => !getPrivate(span).validationQueued);
+  for (const lane of LANES) requestLaneValidations(lane, waiting.filter(span => laneOf(getPrivate(span)) === lane));
+}
+
+function requestLaneValidations(lane, waiting) {
+  if (waiting.length === 0) return;
   // Rate limited: nothing goes out before the server's Retry-After.
-  if (validationRetryNotBefore > Date.now()) {
-    scheduleValidationRetry();
+  if (lane.notBefore > Date.now()) {
+    scheduleValidationRetry(lane);
     return;
   }
-  // The validation budget is small; spend it on what the learner is reading.
-  const spans = ownElements('.lp-validation-pending')
-    .filter(span => !getPrivate(span).validationQueued)
+  // What the learner is reading goes first. Only words near the screen are measured.
+  const spans = waiting.filter(isNearViewport)
     .map(span => ({ span, distance: viewportDistance(span) }))
     .sort((a, b) => a.distance - b.distance);
   for (const { span } of spans) {
-    if (!isNearViewport(span)) continue;
     // Out of budget for now: leave the rest unqueued (no attempt spent) and
     // come back when the window has room.
-    if (validationCoordinator.msUntilCapacity() > 0) {
-      scheduleValidationRetry();
+    if (lane.coordinator.msUntilCapacity() > 0) {
+      scheduleValidationRetry(lane);
       break;
     }
     const state = getPrivate(span);
@@ -1438,7 +1531,7 @@ function requestPendingValidations() {
     }
     const attempts = (state.validationAttempts || 0) + 1;
     setPrivate(span, { validationQueued: true, validationAttempts: attempts });
-    const item = { item_id: String(++validationSequence), ...validationItemOf(state) };
+    const item = { item_id: String(++validationSequence), ...validationItemOf(state), ...(state.free ? { free_only: true } : {}) };
     const generation = lifecycleGeneration;
     const revision = vocabularyRevision;
     const original = state.original;
@@ -1446,6 +1539,7 @@ function requestPendingValidations() {
     let deferred = false;
     // The server answered this question with a final keep.
     let refused = false;
+    let needsPaid = false;
     const editObserver = new MutationObserver(mutations => {
       if (mutations.some(mutation => {
         const element = mutation.target.nodeType === Node.TEXT_NODE
@@ -1458,12 +1552,13 @@ function requestPendingValidations() {
     });
     // No queue-time expiry: later batches wait behind earlier ones, and the
     // background already bounds each validator call.
-    validationCoordinator.request(item).then(result => {
+    lane.coordinator.request(item).then(result => {
       // Identical pending occurrences share a request. The coordinator has
       // already matched the backend item ID; give this subscriber its own ID.
       if (result && result.item_id !== item.item_id) result = { ...result, item_id: item.item_id };
-      if (stale || generation !== lifecycleGeneration || revision !== vocabularyRevision
-        || !extensionActive || !span.isConnected || span.textContent !== original) return;
+      if (generation !== lifecycleGeneration || revision !== vocabularyRevision
+        || !extensionActive || !span.isConnected || span.textContent !== original
+        || (stale && !sentenceUnchanged(span, state))) return;
       // The server rejected the batch (HTTP 400): final, back to plain text.
       if (result?.error === 'rejected') return;
       // Rate limited: ask again after Retry-After without spending an attempt.
@@ -1480,7 +1575,7 @@ function requestPendingValidations() {
       // A keep the server may answer differently next time (model deadline,
       // malformed answer, daily budget, validator offline): ask again, a
       // malformed answer once only. Any cooldown the worker reported is
-      // already in validationRetryNotBefore. Every other keep is final.
+      // already in the lane's notBefore. Every other keep is final.
       if (result.retryable === true) {
         if (result.reason === 'malformed_result') {
           if (state.malformedRetried) return;
@@ -1491,7 +1586,8 @@ function requestPendingValidations() {
       }
       if (result.item_id !== item.item_id || result.validation_version !== item.validation_version) return;
       if (result.decision === 'keep') {
-        refused = true;
+        if (state.free && result.reason === NEEDS_PAID_CHECK) needsPaid = true;
+        else refused = true;
         return;
       }
       if (result?.decision !== 'replace' || !result.replacement_text) return;
@@ -1585,10 +1681,11 @@ function requestPendingValidations() {
       if (!span.isConnected || !span.classList.contains('lp-validation-pending') || !span.parentNode) return;
       if (deferred) {
         setPrivate(span, { validationQueued: false });
-        scheduleValidationRetry();
+        scheduleValidationRetry(lane);
         return;
       }
-      if (refused) noteRefusal(span, state);
+      if (state.free && (refused || needsPaid)) noteFreeKeep(span, state, needsPaid);
+      else if (refused) noteRefusal(span, state);
       restorePendingSpan(span, original);
     });
   }
@@ -1689,10 +1786,13 @@ browser.runtime.onMessage.addListener((message) => {
 async function applyUpdatedVocabulary(usualWords, zhPageWords) {
   const generation = lifecycleGeneration;
   const words = extensionActive ? await wordsForThisPage(usualWords, zhPageWords) : usualWords;
+  const { freeOnlyChecks } = await browser.storage.local.get('freeOnlyChecks');
   if (generation !== lifecycleGeneration) return;
+  const sameChecks = freeChecks === (freeOnlyChecks === true);
+  freeChecks = freeOnlyChecks === true;
   if (extensionActive) scheduleChinesePageRechecks(zhPageWords);
   const signature = vocabularySignatureOf(words);
-  if (extensionActive && matcher && signature === vocabularySignature) {
+  if (extensionActive && matcher && sameChecks && signature === vocabularySignature) {
     // Same words (e.g. "Sync now" with nothing new): keep the page as it is
     // and finish whatever is still waiting instead of starting over.
     cancelValidationRetry();
@@ -1703,7 +1803,7 @@ async function applyUpdatedVocabulary(usualWords, zhPageWords) {
   vocabularySignature = signature;
   cancelValidationRetry();
   vocabularyRevision += 1;
-  validationCoordinator.cancel();
+  cancelValidations();
   restoreOriginalPageText();
   browser.storage.local.get('rotation_salt').then(({ rotation_salt }) => {
     rotationSalt = rotation_salt || '';
@@ -1750,7 +1850,7 @@ function stopDocumentWork({ loggedOut = false } = {}) {
   cancelChinesePageRechecks();
   pageUsesChineseList = false;
   vocabularyRevision += 1;
-  validationCoordinator.cancel();
+  cancelValidations();
   cancelValidationRetry();
   vocabularySignature = '';
   extensionActive = false;
@@ -1783,6 +1883,7 @@ function stopDocumentWork({ loggedOut = false } = {}) {
   if (loggedOut) {
     automaticEncounterWordIds.clear();
     refusedValidations.clear();
+    paidQuestions.clear();
     stopSafetyController();
   }
 }
@@ -1906,7 +2007,7 @@ browser.storage.onChanged.addListener((changes, areaName) => {
     if (generation !== lifecycleGeneration || !extensionActive || !Array.isArray(vocabWords)) return;
     cancelValidationRetry();
     vocabularyRevision += 1;
-    validationCoordinator.cancel();
+    cancelValidations();
     restoreOriginalPageText();
     matcher = new VocabMatcher(vocabularyForPage(vocabWords), { rotationSalt });
     processDocument();

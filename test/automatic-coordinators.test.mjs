@@ -185,13 +185,13 @@ test('unjudged words are retried, not dropped, and an unchanged sync keeps the p
   // No queue-time expiry that throws away later batches.
   assert.doesNotMatch(content, /expired = true/);
   // Over budget: stop queueing and come back later without spending an attempt.
-  assert.match(content, /msUntilCapacity\(\) > 0\) \{\s*scheduleValidationRetry\(\);\s*break;/);
-  assert.match(content, /if \(deferred\) \{[\s\S]{0,80}validationQueued: false[\s\S]{0,40}scheduleValidationRetry\(\)/);
+  assert.match(content, /msUntilCapacity\(\) > 0\) \{\s*scheduleValidationRetry\(lane\);\s*break;/);
+  assert.match(content, /if \(deferred\) \{[\s\S]{0,80}validationQueued: false[\s\S]{0,40}scheduleValidationRetry\(lane\)/);
   // Same vocabulary (key order ignored) must not wipe the page.
   assert.match(content, /signature === vocabularySignature\) \{[\s\S]{0,400}requestPendingValidations\(\);\s*return;/);
   assert.match(content, /Object\.keys\(value\)\.sort\(\)/);
   // Changed vocabulary restarts validation budgets in the background.
-  assert.match(worker, /if \(vocabularyChanged \|\| zhPageChanged\) _resetAutomaticBudget\('disambiguate'\)/);
+  assert.match(worker, /if \(vocabularyChanged \|\| zhPageChanged\) \{\s*_resetAutomaticBudget\('disambiguate'\);\s*_resetAutomaticBudget\('disambiguate_free'\)/);
 });
 
 // ─── Validation client: precheck, 400, 429, backoff ───
