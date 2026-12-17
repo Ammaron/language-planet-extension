@@ -1821,6 +1821,7 @@ browser.runtime.onMessage.addListener((message, sender) => {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             sentence: message.sentence || '',
+            include_sentence: message.include_sentence === true,
             matched_text: message.matched_text || '',
             match_offset: message.match_offset || 0,
             candidate_ids: message.candidate_ids || [],

@@ -324,6 +324,7 @@ test('word popup alert actions render Phosphor icons instead of warning emoji te
   const harness = createHarness();
 
   await harness.VocabPopup.showWord(harness.makeSpan({
+    sentence: 'hello there', wordId: 'word_hola',
     audioUrl: '/media/pronunciations/hola.mp3',
   }));
   const buttons = harness.document.body.querySelectorAll('.lp-popup-listen');
@@ -342,6 +343,7 @@ test('phrase report action renders a Phosphor alert icon instead of warning emoj
   const span = harness.makeSpan({
     original: 'hello world',
     phraseType: 'composed',
+    cacheEntryId: 'phrase-1',
   });
   span.textContent = 'hola mundo';
 

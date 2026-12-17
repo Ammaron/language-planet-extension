@@ -668,6 +668,15 @@ function renderChineseIsland(span, word) {
   span.appendChild(ruby);
 }
 
+// The learner reported this swap: their page goes back to its own word, and the
+// same question is not asked again. The server keeps it that way on later visits.
+function revertReported(span) {
+  if (!span.parentNode || !privateState.has(span)) return;
+  if (refusedValidations.size < REFUSED_VALIDATIONS_LIMIT) refusedValidations.add(validationKeyOf(getPrivate(span)));
+  span.parentNode.replaceChild(document.createTextNode(getPrivate(span).original || span.textContent), span);
+}
+if (VocabPopup.onReported) VocabPopup.onReported(revertReported);
+
 function revertIsland(island) {
   if (!island.parentNode) return;
   // Its neighbour keeps it out of this sentence for good: do not ask again.

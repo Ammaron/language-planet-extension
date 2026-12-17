@@ -10,7 +10,7 @@ const [practiceSource, popupSource] = await Promise.all([read('content/writing-p
 const manifest = JSON.parse(await read('vendor/hanzi-writing-manifest.json'));
 const sha = Object.fromEntries(manifest.characters.map(entry => [entry.character, entry.sha256]));
 
-function loadPopup({ stored = {} } = {}) {
+function loadPopup({ stored = {}, saved = false } = {}) {
   const doc = new FakeDocument(300);
   const messages = [];
   const sandbox = {
@@ -19,7 +19,7 @@ function loadPopup({ stored = {} } = {}) {
     browser: {
       runtime: {
         getURL: path => `chrome-extension://test/${path}`,
-        sendMessage: async (message) => { messages.push(message); return { success: false }; },
+        sendMessage: async (message) => { messages.push(message); return { success: saved }; },
       },
       storage: { local: { get: async key => ({ [key]: stored[key] }) } },
     },
@@ -38,7 +38,7 @@ function wordSpan(env, overrides = {}) {
   env.doc.body.appendChild(span);
   env.state.set(span, {
     wordId: 'c1', original: 'hello', translation: '你好', baseTranslation: 'hello', termLanguage: 'zh',
-    targetLanguage: 'zh', sourceLanguage: 'en', audioUrl: '',
+    targetLanguage: 'zh', sourceLanguage: 'en', audioUrl: '', sentence: 'I said hello.', offset: 7,
     hanziWriting: {
       feature: 'hanzi-writing', vocabulary_word_id: 'w1', script: 'Hans',
       characters: [
@@ -64,6 +64,25 @@ test('the normal popup is unchanged for English and Spanish targets', async () =
     assert.ok(shown.includes('Wrong meaning?') && shown.includes('Mark incorrect'));
     assert.ok(!shown.includes('Practice writing'), termLanguage);
     assert.ok(!popupRoot(env).find(node => String(node.className).includes('lp-writing')), 'no writing markup at all');
+    env.VocabPopup.hide();
+  }
+});
+
+test('a Spanish or English word with one taught meaning can be reported', async () => {
+  for (const termLanguage of ['es', 'en']) {
+    const env = loadPopup({ saved: true });
+    const reverted = [];
+    env.VocabPopup.onReported(span => reverted.push(span));
+    const span = wordSpan(env, { termLanguage, targetLanguage: termLanguage, sourceLanguage: 'zh' });
+    await env.VocabPopup.showWord(span);
+    const button = name => buttons(popupRoot(env)).find(node => node.textContent.trim() === name);
+    assert.notEqual(button('Mark incorrect').disabled, true);
+    button('Mark incorrect').click();
+    await new Promise(resolve => setTimeout(resolve, 5));
+    const report = env.messages.find(message => message.type === 'DISAMBIG_FEEDBACK');
+    assert.deepEqual([[...report.candidate_ids], report.shown_word_id, report.sentence, report.include_sentence],
+      [['c1'], 'c1', 'I said hello.', false]);
+    assert.deepEqual(reverted, [span]);
     env.VocabPopup.hide();
   }
 });

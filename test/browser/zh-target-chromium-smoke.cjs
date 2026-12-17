@@ -262,10 +262,14 @@ const server = http.createServer((request, response) => {
     // "Wrong meaning?" reports the sentence and says "Flagged" once it is saved.
     const popup = page.locator('.lp-zh-popup');
     await popup.getByText('Wrong meaning?').click();
+    await page.screenshot({ path: path.join(outputPath, 'report-panel.png'), clip: { x: 0, y: 0, width: 900, height: 1400 } });
+    await popup.getByText('Mark incorrect').click();
     await popup.getByText('Flagged').waitFor({ timeout: 5000 });
     assert.equal(feedbackPosts.length, 1);
     assert.equal(feedbackPosts[0].status, 201);
     assert.equal(feedbackPosts[0].payload.sentence, 'Turn left at the corner.');
+    assert.equal(feedbackPosts[0].payload.include_sentence, false);
+    assert.equal(await page.locator('#corner .lp-zh-island').count(), 0, 'the page word is back');
     assert.equal(feedbackPosts[0].payload.match_offset, 'Turn left at the '.length);
 
     const open = async (route, { everythingNearby = true } = {}) => {

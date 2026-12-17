@@ -560,3 +560,37 @@ button.lp-phrase-word-row:hover {
 .lp-zh-term-small {
   font-size: 15px;
 }
+
+/* ─── "Include this sentence" in a report ─── */
+.lp-report-include {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 8px 0;
+  font-size: 12.5px;
+  line-height: 1.35;
+  cursor: pointer;
+}
+
+.lp-report-include input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 1px 0 0;
+  accent-color: var(--lp-popup-accent);
+}
+
+.lp-report-include-text > span {
+  display: block;
+}
+
+.lp-report-include-note {
+  color: var(--lp-popup-hint);
+  font-size: 12px;
+}
+
+@media (pointer: coarse) {
+  .lp-report-include {
+    min-height: 44px;
+  }
+}

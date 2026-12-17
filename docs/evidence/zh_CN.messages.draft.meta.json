@@ -2,8 +2,8 @@
   "locale": "zh-Hans",
   "extension_locale": "zh_CN",
   "status": "draft_unreviewed",
-  "source_sha256": "ac3255b48e217210ac173528109d43270a797b2446f805272e9159f26e775380",
-  "draft_sha256": "20dd21d923e4f9bc23a3523965b9089ab1f4e369699a08af71372e7b90026b43",
+  "source_sha256": "fe6a1b157dd3f11ae1f90b6cea4e0494bbc80c8e04d31be3d6cc406a61254aaa",
+  "draft_sha256": "c45a4b52a35c7a1bbb5e1e1b156ee7a159e6ffac247300460ed067c588ba1860",
   "source": "_locales/en/messages.json",
   "draft": "docs/evidence/zh_CN.messages.draft.json"
 }

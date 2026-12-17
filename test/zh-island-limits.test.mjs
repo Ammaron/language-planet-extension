@@ -288,28 +288,41 @@ async function openPopup(options = {}) {
   return { loaded, popup, button };
 }
 
-test('"Wrong meaning?" sends the sentence and the word position', async () => {
-  const { loaded, button } = await openPopup();
+const markIncorrect = async ({ loaded, popup, button }, { include = false } = {}) => {
   button.click();
+  await loaded.settle(1);
+  assert.ok(!loaded.sent.some(message => message.type === 'DISAMBIG_FEEDBACK'), 'opening the panel sends nothing');
+  const box = popup.querySelectorAll('input')[0];
+  assert.equal(box.checked, false, 'the sentence is left out unless the learner ticks it');
+  box.checked = include;
+  popup.querySelectorAll('button').find(node => /Mark incorrect/.test(node.textContent)).click();
   await loaded.settle(3);
-  const report = loaded.sent.find(message => message.type === 'DISAMBIG_FEEDBACK');
+  return loaded.sent.find(message => message.type === 'DISAMBIG_FEEDBACK');
+};
+
+test('a report sends the sentence and the word position', async () => {
+  const report = await markIncorrect(await openPopup());
   assert.equal(report.sentence, 'Please see the apple now.');
+  assert.equal(report.include_sentence, false);
   assert.equal(report.match_offset, 15);
   assert.equal(report.matched_text, 'apple');
   assert.deepEqual([...report.candidate_ids], ['c0']);
   assert.equal(report.shown_word_id, 'c0');
+  assert.equal((await markIncorrect(await openPopup(), { include: true })).include_sentence, true);
 });
 
-test('"Flagged" shows only once the report is saved', async () => {
+test('a saved report puts the page word back for good; a failed one can be sent again', async () => {
   const saved = await openPopup({ feedback: async () => ({ success: true }) });
-  saved.button.click();
-  await saved.loaded.settle(3);
+  await markIncorrect(saved);
   assert.match(saved.button.textContent, /Flagged/);
   assert.equal(saved.button.disabled, true);
+  await saved.loaded.settle(10);
+  assert.equal(saved.loaded.islands().length, 0);
+  assert.equal(saved.loaded.document.querySelector('p').textContent, 'Please see the apple now.');
 
   const failed = await openPopup({ feedback: async () => ({ success: false }) });
-  failed.button.click();
-  await failed.loaded.settle(3);
+  await markIncorrect(failed);
   assert.doesNotMatch(failed.button.textContent, /Flagged/);
   assert.equal(failed.button.disabled, false, 'can be sent again');
+  assert.equal(failed.loaded.islands().length, 1);
 });

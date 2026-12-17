@@ -397,6 +397,12 @@
   "markIncorrect": {
     "message": "标记为错误"
   },
+  "reportIncludeSentence": {
+    "message": "附上这个句子，方便 Langsly 核对"
+  },
+  "reportIncludeSentenceNote": {
+    "message": "Langsly 的工作人员可能会阅读它。它会在 90 天内删除。"
+  },
   "flagged": {
     "message": "已标记"
   },
@@ -519,7 +525,7 @@
     "description": "Heading of the short privacy summary on the connect page."
   },
   "connectPrivacyBody": {
-    "message": "Vocab Pass 会自动检查非敏感网站上的可见文字、同步词汇并记录域名和可信交互；它可能会将匹配的短语或有限的可见句子语境发送给 Langsly 和 OpenRouter。它不会发送完整网页、表单内容、隐藏文字或完整网址。"
+    "message": "Vocab Pass 会自动检查非敏感网站上的可见文字、同步词汇并记录域名和可信交互；它可能会将匹配的短语或有限的可见句子语境发送给 Langsly 及其 AI 服务。它不会发送完整网页、表单内容、隐藏文字或完整网址。"
   },
   "connectPrivacyLink": {
     "message": "阅读 Langsly 隐私政策"
@@ -835,7 +841,7 @@
     "description": "Privacy summary bullet 1."
   },
   "connectPrivacyPointTwo": {
-    "message": "匹配到的短语及其前后一小段句子，会发送给 Langsly 和 OpenRouter 以核对匹配。",
+    "message": "匹配到的短语及其前后一小段句子，会发送给 Langsly 及其 AI 服务 以核对匹配。",
     "description": "Privacy summary bullet 2."
   },
   "connectPrivacyPointThree": {

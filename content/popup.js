@@ -21,6 +21,7 @@ const VocabPopup = (() => {
   let popupAnchor = null;
   let popupGeneration = 0;
   let practicePanel = null;
+  let reportedHandler = null;
   let privateState = globalThis.LangslyPrivateState || new WeakMap();
   globalThis.LangslyPrivateState = privateState;
   const privateData = (element) => privateState.get(element) || {};
@@ -540,7 +541,9 @@ const VocabPopup = (() => {
     const state = privateData(span);
     return browser.runtime.sendMessage({
       type: 'DISAMBIG_FEEDBACK',
-      sentence: String(state.sentence || '').slice(0, 320),
+      // Whole, exactly as it was checked: the server recognises the swap by it.
+      sentence: String(state.sentence || ''),
+      include_sentence: payload.includeSentence === true,
       matched_text: state.matchedForm || state.original || '',
       match_offset: Number(state.offset) || 0,
       candidate_ids: payload.candidateIds || [],
@@ -559,8 +562,64 @@ const VocabPopup = (() => {
   async function reportWrongMeaning(span, button, payload) {
     button.disabled = true;
     const response = await sendDisambigFeedback(span, payload);
-    if (response && response.success) setActionButtonContent(button, 'check-circle', t('flagged', 'Flagged'));
-    else button.disabled = false;
+    if (!response || !response.success) {
+      button.disabled = false;
+      return false;
+    }
+    setActionButtonContent(button, 'check-circle', t('flagged', 'Flagged'));
+    if (reportedHandler) reportedHandler(span);
+    return true;
+  }
+
+  // A swap can be reported when it carries the sentence it was checked in; a
+  // phrase's single words (opened from the phrase popup) do not.
+  const canReport = span => !!privateData(span).sentence && !!String(privateData(span).wordId || '');
+
+  // The sentence is kept for a person to read only when this box is ticked.
+  function createIncludeSentence() {
+    const label = createEl('label', 'lp-report-include');
+    const box = createEl('input');
+    box.type = 'checkbox';
+    box.checked = false;
+    const text = createEl('span', 'lp-report-include-text');
+    text.appendChild(createEl('span', '', t('reportIncludeSentence', 'Include this sentence so Langsly can check it')));
+    text.appendChild(createEl('span', 'lp-report-include-note',
+      t('reportIncludeSentenceNote', 'A person at Langsly may read it. It is deleted within 90 days.')));
+    label.appendChild(box);
+    label.appendChild(text);
+    return { label, included: () => box.checked === true };
+  }
+
+  // "Wrong meaning?" opens this panel under the button; nothing is sent before "Mark incorrect".
+  function attachReportPanel(span, openBtn, candidateIds, addBefore) {
+    const panel = createEl('div', 'lp-phrase-words');
+    panel.style.display = 'none';
+    const include = createIncludeSentence();
+    if (addBefore) addBefore(panel, include.included);
+    panel.appendChild(include.label);
+    const send = createEl('button', 'lp-popup-listen');
+    send.type = 'button';
+    setActionButtonContent(send, 'warning-circle', t('markIncorrect', 'Mark incorrect'));
+    send.addEventListener('click', async (e) => {
+      if (!e.isTrusted) return;
+      e.stopPropagation();
+      send.disabled = true;
+      const shownWordId = String(privateData(span).wordId || '');
+      const saved = await reportWrongMeaning(span, openBtn, {
+        candidateIds: candidateIds.length ? candidateIds : [shownWordId],
+        shownWordId, chosenWordId: shownWordId, includeSentence: include.included(),
+      });
+      send.disabled = false;
+      if (saved) panel.style.display = 'none';
+    });
+    panel.appendChild(send);
+    openBtn.addEventListener('click', (e) => {
+      if (!e.isTrusted) return;
+      e.stopPropagation();
+      panel.style.display = panel.style.display === 'none' ? 'block' : 'none';
+    });
+    popupEl.appendChild(panel);
+    return panel;
   }
 
   function applyWordDatasetFromMatch(el, match) {
@@ -751,18 +810,13 @@ const VocabPopup = (() => {
     });
     actions.appendChild(listenBtn);
 
-    // "Wrong meaning?" only reports to the reviewer; it never swaps words.
+    // "Wrong meaning?" only reports; a Chinese word never turns into another one.
     const wrongBtn = createEl('button', 'lp-popup-listen');
     wrongBtn.type = 'button';
     setActionButtonContent(wrongBtn, 'warning-circle', t('wrongMeaning', 'Wrong meaning?'));
-    wrongBtn.addEventListener('click', (e) => {
-      if (!e.isTrusted) return;
-      e.stopPropagation();
-      const shownWordId = String(state.wordId || '');
-      void reportWrongMeaning(span, wrongBtn, { candidateIds: [shownWordId], shownWordId, chosenWordId: shownWordId });
-    });
-    actions.appendChild(wrongBtn);
+    if (canReport(span)) actions.appendChild(wrongBtn);
     popupEl.appendChild(actions);
+    if (canReport(span)) attachReportPanel(span, wrongBtn, []);
 
     const writing = globalThis.LangslyWritingPractice
       ? globalThis.LangslyWritingPractice.eligibleReference(state, { enabled: writingEnabled })
@@ -896,7 +950,7 @@ const VocabPopup = (() => {
     const wrongBtn = createEl('button', 'lp-popup-listen');
     wrongBtn.type = 'button';
     setActionButtonContent(wrongBtn, 'warning-circle', t('wrongMeaning', 'Wrong meaning?'));
-    actions.appendChild(wrongBtn);
+    if (canReport(span)) actions.appendChild(wrongBtn);
     popupEl.appendChild(actions);
 
     // Optional, secondary: only for eligible Chinese target words, and only on click.
@@ -916,69 +970,43 @@ const VocabPopup = (() => {
       popupEl.appendChild(writingRow);
     }
 
-    const chooser = createEl('div', 'lp-phrase-words');
-    chooser.style.display = 'none';
-
     const selectableOptions = correctionOptions.filter(option => String(option.id) !== String(privateData(span).wordId));
-    if (selectableOptions.length > 0) {
-      for (const option of selectableOptions) {
-        const row = createEl('button', 'lp-phrase-word-row');
-        row.style.width = '100%';
-        row.type = 'button';
-        row.appendChild(createEl('span', 'lp-phrase-word-term', option.term || option.id));
-        if (typeof option.confidence === 'number') {
-          row.appendChild(createEl('span', 'lp-popup-pos', `${Math.round(option.confidence * 100)}%`));
+    if (canReport(span)) {
+      const panel = attachReportPanel(span, wrongBtn, safeCandidateIds, (parent, included) => {
+        if (selectableOptions.length === 0) {
+          parent.appendChild(createEl(
+            'div',
+            'lp-popup-example-translation',
+            t('noLearnedAlternatives', 'No learned alternatives yet. Marking this helps improve future guesses.'),
+          ));
         }
-        row.addEventListener('click', async (e) => {
-          if (!e.isTrusted) return;
-          e.stopPropagation();
-          const beforeWordId = privateData(span).wordId || '';
-          await applySelectedAlternative(span, option.id);
-          setActionButtonContent(wrongBtn, 'check-circle', t('corrected', 'Corrected'));
-          wrongBtn.disabled = true;
-          chooser.style.display = 'none';
-          if (safeCandidateIds.length >= 2) {
+        for (const option of selectableOptions) {
+          const row = createEl('button', 'lp-phrase-word-row');
+          row.style.width = '100%';
+          row.type = 'button';
+          row.appendChild(createEl('span', 'lp-phrase-word-term', option.term || option.id));
+          if (typeof option.confidence === 'number') {
+            row.appendChild(createEl('span', 'lp-popup-pos', `${Math.round(option.confidence * 100)}%`));
+          }
+          row.addEventListener('click', async (e) => {
+            if (!e.isTrusted) return;
+            e.stopPropagation();
+            const beforeWordId = privateData(span).wordId || '';
+            await applySelectedAlternative(span, option.id);
+            setActionButtonContent(wrongBtn, 'check-circle', t('corrected', 'Corrected'));
+            wrongBtn.disabled = true;
+            panel.style.display = 'none';
             sendDisambigFeedback(span, {
-              candidateIds: safeCandidateIds,
+              candidateIds: safeCandidateIds.length ? safeCandidateIds : [beforeWordId, String(option.id)],
               shownWordId: beforeWordId,
               chosenWordId: String(option.id),
+              includeSentence: included(),
             });
-          }
-        });
-        chooser.appendChild(row);
-      }
-    } else {
-      chooser.appendChild(createEl(
-        'div',
-        'lp-popup-example-translation',
-        t('noLearnedAlternatives', 'No learned alternatives yet. Marking this helps improve future guesses.'),
-      ));
-      const reportOnly = createEl('button', 'lp-popup-listen');
-      reportOnly.type = 'button';
-      reportOnly.disabled = safeCandidateIds.length < 2;
-      setActionButtonContent(reportOnly, 'warning-circle', t('markIncorrect', 'Mark incorrect'));
-      reportOnly.addEventListener('click', (e) => {
-        if (!e.isTrusted) return;
-        e.stopPropagation();
-        chooser.style.display = 'none';
-        if (safeCandidateIds.length >= 2) {
-          const shownWordId = privateData(span).wordId || '';
-          void reportWrongMeaning(span, wrongBtn, {
-            candidateIds: safeCandidateIds,
-            shownWordId,
-            chosenWordId: shownWordId,
           });
+          parent.appendChild(row);
         }
       });
-      chooser.appendChild(reportOnly);
     }
-    popupEl.appendChild(chooser);
-
-    wrongBtn.addEventListener('click', (e) => {
-      if (!e.isTrusted) return;
-      e.stopPropagation();
-      chooser.style.display = chooser.style.display === 'none' ? 'block' : 'none';
-    });
 
     mountPopup();
     positionPopup(anchor || span);
@@ -1038,20 +1066,31 @@ const VocabPopup = (() => {
       const reportBtn = createEl('button', 'lp-popup-listen');
       reportBtn.type = 'button';
       setActionButtonContent(reportBtn, 'warning-circle', t('report', 'Report'));
-      reportBtn.addEventListener('click', (e) => {
-        if (!e.isTrusted) return;
-        e.stopPropagation();
-        reportPhraseTranslation(span, original, composedText);
-        setActionButtonContent(reportBtn, 'check-circle', t('reported', 'Reported'));
-        reportBtn.disabled = true;
-      });
       actions.appendChild(reportBtn);
-      popupEl.appendChild(actions);
+      if (state.cacheEntryId) {
+        reportBtn.addEventListener('click', (e) => {
+          if (!e.isTrusted) return;
+          e.stopPropagation();
+          reportPhraseTranslation(span, original, composedText);
+          setActionButtonContent(reportBtn, 'check-circle', t('reported', 'Reported'));
+          reportBtn.disabled = true;
+        });
+        popupEl.appendChild(actions);
+      } else if (canReport(span)) {
+        // A phrase the validator approved: reported like a word, by its first component.
+        popupEl.appendChild(actions);
+        attachReportPanel(span, reportBtn, (Array.isArray(state.words) ? state.words : []).map(String));
+      }
     }
 
     mountPopup();
     positionPopup(span);
   }
 
-  return { showWord, showPhrase, hide, reset };
+  // Called with the span once its report is saved, to put the page's own word back.
+  function onReported(handler) {
+    reportedHandler = handler;
+  }
+
+  return { showWord, showPhrase, hide, reset, onReported };
 })();

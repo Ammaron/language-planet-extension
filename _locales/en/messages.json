@@ -397,6 +397,12 @@
   "markIncorrect": {
     "message": "Mark incorrect"
   },
+  "reportIncludeSentence": {
+    "message": "Include this sentence so Langsly can check it"
+  },
+  "reportIncludeSentenceNote": {
+    "message": "A person at Langsly may read it. It is deleted within 90 days."
+  },
   "flagged": {
     "message": "Flagged"
   },
@@ -519,7 +525,7 @@
     "description": "Heading of the short privacy summary on the connect page."
   },
   "connectPrivacyBody": {
-    "message": "Vocab Pass automatically checks visible text on non-sensitive sites, syncs vocabulary, records domains and trusted interactions, and may send matched phrases or bounded visible sentence context to Langsly and OpenRouter. It does not send complete pages, form values, hidden text, or full URLs."
+    "message": "Vocab Pass automatically checks visible text on non-sensitive sites, syncs vocabulary, records domains and trusted interactions, and may send matched phrases or bounded visible sentence context to Langsly and its AI service. It does not send complete pages, form values, hidden text, or full URLs."
   },
   "connectPrivacyLink": {
     "message": "Read Langsly's privacy policy"
@@ -835,7 +841,7 @@
     "description": "Privacy summary bullet 1."
   },
   "connectPrivacyPointTwo": {
-    "message": "Matched phrases and a short sentence around them, sent to Langsly and OpenRouter to check the match.",
+    "message": "Matched phrases and a short sentence around them, sent to Langsly and its AI service to check the match.",
     "description": "Privacy summary bullet 2."
   },
   "connectPrivacyPointThree": {
