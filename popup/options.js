@@ -78,6 +78,7 @@ async function renderAccountState() {
   accountConnect.classList.toggle('hidden', isLoggedIn);
   accountLogout.classList.toggle('hidden', !isLoggedIn);
   subscribeUrl = (status && status.subscribeUrl) || '';
+  LangslySubscriptionOffer.render(subscriptionRequired, status && status.plan);
   subscriptionRequired.classList.toggle('hidden', !(isLoggedIn && status.subscriptionRequired));
 
   const planText = isLoggedIn ? describePlan(status.plan) : '';

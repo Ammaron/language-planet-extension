@@ -171,6 +171,74 @@ test('popup, connect and options screens show the subscribe state with a Subscri
   }
 });
 
+// ─── The no-plan notice: free days only when the server offers them ───
+async function loadOffer(locale = 'en') {
+  const messages = JSON.parse(await readText(`_locales/${locale}/messages.json`));
+  const getMessage = (key, substitutions) => {
+    const entry = messages[key];
+    if (!entry) return '';
+    const values = [].concat(substitutions ?? []);
+    return entry.message
+      .replace(/\$([A-Z]+)\$/g, (match, name) => values[Number(entry.placeholders?.[name.toLowerCase()]?.content.slice(1)) - 1] ?? match)
+      .replace(/\$\$/g, () => '$');
+  };
+  const context = vm.createContext({ chrome: { i18n: { getMessage } } });
+  vm.runInContext(await readText('shared/i18n.js'), context);
+  vm.runInContext(await readText('popup/subscription-offer.js'), context);
+  const worker = await readText('background/service-worker.js');
+  const start = worker.indexOf('function normalizePlan(');
+  vm.runInContext(worker.slice(start, worker.indexOf('async function isSubscriptionRequiredResponse')), context);
+  return payload => JSON.parse(JSON.stringify(context.LangslySubscriptionOffer.offer(context.normalizePlan(payload))));
+}
+const trialPlan = { has_access: false, price_display: '$5/month', trial_available: true, trial_days: 30, trial_requires_card: false };
+
+test('an account that can have a trial is offered the free days, with the length and price the server sent', async () => {
+  const offer = await loadOffer();
+  assert.deepEqual(offer(trialPlan), {
+    title: 'Try Vocab Pass free for 30 days',
+    body: "No card needed. After that, it's $5 a month. Start on Langsly, then select Sync now.",
+    button: 'Start my free days',
+  });
+  const changed = offer({ ...trialPlan, trial_days: 14, price_display: '$6.50/month' });
+  assert.match(changed.title, /14 days/);
+  assert.match(changed.body, /\$6\.50 a month/);
+  assert.doesNotMatch(offer({ ...trialPlan, trial_requires_card: true }).body, /card/);
+});
+
+test('no free days are promised after a used trial, with access, or from a server that does not say', async () => {
+  const offer = await loadOffer();
+  for (const payload of [
+    { ...trialPlan, trial_available: false, trial_days: 0 },
+    { ...trialPlan, has_access: true },
+    { ...trialPlan, trial_days: 0 },
+    { has_access: false, price_display: '$5/month' },
+    null,
+  ]) {
+    const text = offer(payload);
+    assert.doesNotMatch(JSON.stringify(text), /free/i);
+    assert.equal(text.button, 'Subscribe on Langsly');
+    assert.match(text.title, /\$5/);
+  }
+});
+
+test('the free days read well in Spanish and Chinese', async () => {
+  const es = (await loadOffer('es'))(trialPlan);
+  assert.equal(es.title, 'Prueba Vocab Pass gratis durante 30 días');
+  assert.match(es.body, /^Sin tarjeta\. Después cuesta \$5 al mes\./);
+  const zh = (await loadOffer('zh_CN'))(trialPlan);
+  assert.match(zh.title, /30 天/);
+  assert.match(zh.body, /每月 \$5/);
+});
+
+test('popup, connect and options fill the notice from the plan and refresh when the plan arrives', async () => {
+  for (const page of ['popup', 'connect', 'options']) {
+    assert.match(await readText(`popup/${page}.html`), new RegExp(`subscription-offer\\.js"></script>\\s*<script src="${page}\\.js`));
+    const script = await readText(`popup/${page}.js`);
+    assert.match(script, /LangslySubscriptionOffer\.render\(/);
+    assert.match(script, /changes\.vocabPassPlan/);
+  }
+});
+
 test('subscription copy exists in English and Spanish and escapes the dollar sign', async () => {
   const en = JSON.parse(await readText('_locales/en/messages.json'));
   const es = JSON.parse(await readText('_locales/es/messages.json'));

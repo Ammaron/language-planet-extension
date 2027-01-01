@@ -1,6 +1,8 @@
-# Release QA matrix — 0.2.18
+# Release QA matrix — 0.2.19
 
-Version 0.2.18 is the current source candidate: 0.2.17 plus reports that work for every language. "Wrong meaning?" opens a small panel with an unticked "Include this sentence" box; a saved report puts the page's own word back at once. Spanish and English words with one taught meaning, and approved phrases, can now be reported. No new permissions.
+Version 0.2.19 is the current source candidate: 0.2.18 plus an honest no-plan notice. An account that can still have a free trial is offered its free days, with the length and price the server sends; every other account sees the subscription message as before. No new permissions.
+
+Version 0.2.18: 0.2.17 plus reports that work for every language. "Wrong meaning?" opens a small panel with an unticked "Include this sentence" box; a saved report puts the page's own word back at once. Spanish and English words with one taught meaning, and approved phrases, can now be reported. No new permissions.
 
 Version 0.2.17: 0.2.16 plus free swaps without limits, with no new permissions. Every word near the screen is first asked about with `free_only`, which the server answers from its free rules and stored decisions and never pays for; everything it approves is swapped, with no limit per page, screen, word or sentence. Two Chinese words still never touch. A word the free rules cannot decide (`needs_paid_check`) goes on as a paid question under the limits of 0.2.16, in a lane of its own, so a slow or missing paid validator no longer holds up other words. Free requests keep one second between them. The sync reply must say `free_only_checks`; with an older server every word keeps the 0.2.16 limits. Chromium smoke: `test/browser/vp-free-swaps-chromium-smoke.cjs`.
 

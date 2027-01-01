@@ -1,4 +1,4 @@
-/* global browser */
+/* global browser, LangslySubscriptionOffer */
 const views = Object.fromEntries(['loading', 'pending', 'success', 'subscription', 'error'].map(name => [name, document.getElementById(`${name}-view`)]));
 const t = (key, fallback) => window.LangslyI18n?.t(key, fallback) || fallback;
 const send = (type, extra = {}) => browser.runtime.sendMessage({ type, ...extra });
@@ -22,6 +22,7 @@ let subscribeUrl = '';
 async function showConnected() {
   const account = await send('GET_STATUS');
   subscribeUrl = account?.subscribeUrl || subscribeUrl;
+  LangslySubscriptionOffer.render(views.subscription, account?.plan);
   show(account?.subscriptionRequired ? 'subscription' : 'success');
 }
 function render(next) {
@@ -97,7 +98,7 @@ document.getElementById('try-article').addEventListener('click', async () => {
 });
 browser.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && changes.extensionDeviceAuthorization) void send('DEVICE_CONNECTION_STATUS').then(render);
-  if (area === 'local' && changes.subscriptionRequired && state?.status === 'connected') void showConnected();
+  if (area === 'local' && (changes.subscriptionRequired || changes.vocabPassPlan) && state?.status === 'connected') void showConnected();
 });
 window.addEventListener('focus', () => void send('DEVICE_CONNECTION_STATUS').then(render));
 browser.storage.local.get('frontendUrl').then(({ frontendUrl }) => {

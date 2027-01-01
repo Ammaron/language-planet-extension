@@ -1,4 +1,4 @@
-/* global browser, LangslyHosts */
+/* global browser, LangslyHosts, LangslySubscriptionOffer */
 const loginView = document.getElementById('login-view');
 const settingsView = document.getElementById('settings-view');
 const loginError = document.getElementById('login-error');
@@ -327,6 +327,7 @@ function updateStatus(status) {
   // Vocab Pass needs an active subscription (sync answered 402).
   subscribeUrl = status.subscribeUrl || '';
   if (subscriptionRequiredEl) {
+    LangslySubscriptionOffer.render(subscriptionRequiredEl, status.plan);
     subscriptionRequiredEl.classList.toggle('hidden', !status.subscriptionRequired);
     settingsView.classList.toggle('pp-paywalled', Boolean(status.subscriptionRequired));
   }
@@ -499,7 +500,7 @@ document.getElementById('login-open-settings').addEventListener('click', () => b
 browser.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local') return;
   if (changes.authToken?.newValue) void renderLoggedInState();
-  else if (changes.subscriptionRequired) void browser.runtime.sendMessage({ type: 'GET_STATUS' }).then(status => { if (status.isLoggedIn) updateStatus(status); });
+  else if (changes.subscriptionRequired || changes.vocabPassPlan) void browser.runtime.sendMessage({ type: 'GET_STATUS' }).then(status => { if (status.isLoggedIn) updateStatus(status); });
   else if (changes.authToken || changes.extensionDeviceAuthorization) void browser.runtime.sendMessage({ type: 'GET_STATUS' }).then(status => { if (!status.isLoggedIn) showLogin(); });
 });
 

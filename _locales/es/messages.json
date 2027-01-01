@@ -692,6 +692,60 @@
     "message": "Suscribirme en Langsly",
     "description": "Button that opens the Langsly subscription page in a new tab."
   },
+  "subscriptionRequiredTitlePriced": {
+    "message": "Vocab Pass necesita una suscripción activa ($PRICE$)",
+    "description": "Heading when the subscription is missing or ended, with the server's price.",
+    "placeholders": {
+      "price": {
+        "content": "$1",
+        "example": "$5 a month"
+      }
+    }
+  },
+  "pricePerMonth": {
+    "message": "$AMOUNT$ al mes",
+    "description": "Monthly price inside a sentence.",
+    "placeholders": {
+      "amount": {
+        "content": "$1",
+        "example": "$5"
+      }
+    }
+  },
+  "trialOfferTitle": {
+    "message": "Prueba Vocab Pass gratis durante $DAYS$ días",
+    "description": "Heading when the account can still start its free trial.",
+    "placeholders": {
+      "days": {
+        "content": "$1",
+        "example": "30"
+      }
+    }
+  },
+  "trialOfferBody": {
+    "message": "Sin tarjeta. Después cuesta $PRICE$. Empieza en Langsly y luego selecciona Sincronizar ahora.",
+    "description": "Free trial that needs no card.",
+    "placeholders": {
+      "price": {
+        "content": "$1",
+        "example": "$5 a month"
+      }
+    }
+  },
+  "trialOfferBodyCard": {
+    "message": "Después cuesta $PRICE$. Empieza en Langsly y luego selecciona Sincronizar ahora.",
+    "description": "Free trial when a card is asked for.",
+    "placeholders": {
+      "price": {
+        "content": "$1",
+        "example": "$5 a month"
+      }
+    }
+  },
+  "startFreeDays": {
+    "message": "Empezar mis días gratis",
+    "description": "Button that opens the Langsly page where the free trial starts."
+  },
   "statusSubscriptionRequired": {
     "message": "Se necesita suscripción",
     "description": "Connection status tooltip when the subscription is missing."

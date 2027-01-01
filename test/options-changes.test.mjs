@@ -5,7 +5,9 @@ import test from 'node:test';
 import vm from 'node:vm';
 
 const read = path => readFile(new URL(`../${path}`, import.meta.url), 'utf8');
-const [optionsJs, sourceLanguageJs] = await Promise.all([read('popup/options.js'), read('shared/source-language.js')]);
+const [optionsJs, sourceLanguageJs, i18nJs, offerJs] = await Promise.all([
+  read('popup/options.js'), read('shared/source-language.js'), read('shared/i18n.js'), read('popup/subscription-offer.js'),
+]);
 
 async function loadOptions(storage) {
   const elements = new Map();
@@ -16,6 +18,7 @@ async function loadOptions(storage) {
         id, value: '', checked: false, textContent: '', disabled: false, listeners,
         classList: { add() {}, remove() {}, toggle() {} },
         addEventListener: (type, handler) => listeners.set(type, handler),
+        querySelector: () => null,
       });
     }
     return elements.get(id);
@@ -43,6 +46,8 @@ async function loadOptions(storage) {
   context.window.addEventListener = () => {};
   vm.createContext(context);
   vm.runInContext(sourceLanguageJs, context);
+  vm.runInContext(i18nJs, context);
+  vm.runInContext(offerJs, context);
   vm.runInContext(optionsJs, context);
   await new Promise(resolve => setTimeout(resolve, 10));
   sent.length = 0;

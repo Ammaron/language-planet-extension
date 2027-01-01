@@ -1,6 +1,6 @@
-# AMO listing copy — Langsly Vocab Pass 0.2.18
+# AMO listing copy — Langsly Vocab Pass 0.2.19
 
-Version 0.2.18 is the current source candidate. These instructions do not establish a signed artifact, store submission, publication, or installed-device acceptance.
+Version 0.2.19 is the current source candidate. These instructions do not establish a signed artifact, store submission, publication, or installed-device acceptance.
 
 ## Summary
 

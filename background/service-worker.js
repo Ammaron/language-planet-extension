@@ -982,7 +982,7 @@ async function syncChinesePageWords({ sourceLanguage, apiBase, level, generation
 // ─── Vocab Pass subscription (HTTP 402 from the paywall) ─────
 const SUBSCRIPTION_REQUIRED_CODE = 'vocab_pass_subscription_required';
 
-// The subset of /users/billing/vocab-pass/ that Settings shows. Nothing here
+// The subset of /users/billing/vocab-pass/ that Settings and the no-plan notice show. Nothing here
 // is a secret, but keep it small so a stale copy cannot mislead.
 function normalizePlan(payload) {
   const source = payload && typeof payload === 'object' ? payload : {};
@@ -993,6 +993,10 @@ function normalizePlan(payload) {
     currentPeriodEnd: typeof source.current_period_end === 'string' ? source.current_period_end : null,
     cancelAtPeriodEnd: Boolean(source.cancel_at_period_end),
     priceDisplay: typeof source.price_display === 'string' ? source.price_display : '',
+    // An older server sends none of these, and then no free days are offered.
+    trialAvailable: source.trial_available === true,
+    trialDays: Number.isInteger(source.trial_days) && source.trial_days > 0 ? source.trial_days : 0,
+    trialRequiresCard: source.trial_requires_card !== false,
   };
 }
 
