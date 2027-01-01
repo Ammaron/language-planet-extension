@@ -5,6 +5,6 @@
   "approved_by": "owner",
   "approved_on": "2026-11-10",
   "note": "The owner chose to ship the Chinese interface before reviewer sign-off, as with the website (frontend src/i18n/zh-Hans.release-policy.json). Only the approval and attestation checks are skipped; the copy must still match the English source exactly in keys, placeholders and product names, and be bound to the current English text by hash.",
-  "source_sha256": "a6e2939cd057a4086135d2692ef6fc03a9e5c2ce3f14f796ccf7d0ff7a3c49ef",
-  "runtime_sha256": "ec66e2d2959929121d42f68ceb8ffb7855c381c4a5e417d063c6923c84d81d65"
+  "source_sha256": "6a1e16df22d9b8e823b16cdfd7f47e737875545d721e2d569767ae27c4908ab6",
+  "runtime_sha256": "7f5aa13e5aa044c4cce91a54dd4d6a3af8c90919e44f8309e9a6a709ae9e06fe"
 }

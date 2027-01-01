@@ -972,6 +972,10 @@
     "message": "Pase vencido",
     "description": "Status pill: the Vocab Pass subscription has lapsed."
   },
+  "pageStateNotStarted": {
+    "message": "Sin empezar",
+    "description": "Status pill: the account can still start its free trial."
+  },
   "posNoun": {
     "message": "sustantivo"
   },

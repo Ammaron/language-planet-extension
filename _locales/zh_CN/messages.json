@@ -972,6 +972,10 @@
     "message": "通行证已到期",
     "description": "Status pill: the Vocab Pass subscription has lapsed."
   },
+  "pageStateNotStarted": {
+    "message": "尚未开始",
+    "description": "Status pill: the account can still start its free trial."
+  },
   "posNoun": {
     "message": "名词",
     "description": "Part-of-speech label on a word card (shown uppercase)."

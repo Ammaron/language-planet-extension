@@ -208,7 +208,8 @@ function renderPageState() {
 
   if (status.subscriptionRequired) {
     dot = 'off';
-    label = t('pageStateSubscription', 'Pass ended');
+    // Nothing has ended for someone who can still start the free trial.
+    label = LangslySubscriptionOffer.offer(status.plan).trial ? t('pageStateNotStarted', 'Not started') : t('pageStateSubscription', 'Pass ended');
   } else if (!domainKnown || (!pageState.reachable && !['offline', 'failed'].includes(status.syncStatus))) {
     dot = '';
     label = t('pageStateUnavailable', 'Unavailable');

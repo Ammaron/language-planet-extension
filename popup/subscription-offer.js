@@ -20,6 +20,7 @@
           ? t('trialOfferBody', [price], `No card needed. After that, it's ${price}. Start on Langsly, then select Sync now.`)
           : t('trialOfferBodyCard', [price], `After that, it's ${price}. Start on Langsly, then select Sync now.`),
         button: t('startFreeDays', 'Start my free days'),
+        trial: true,
       };
     }
     return {
@@ -28,6 +29,7 @@
         : t('subscriptionRequiredTitle', 'Vocab Pass needs an active subscription ($5/month)'),
       body: t('subscriptionRequiredBody', 'Highlighting is paused. Subscribe on Langsly, then select Sync now.'),
       button: t('subscribeOnLangsly', 'Subscribe on Langsly'),
+      trial: false,
     };
   }
 

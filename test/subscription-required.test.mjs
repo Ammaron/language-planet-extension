@@ -198,6 +198,7 @@ test('an account that can have a trial is offered the free days, with the length
     title: 'Try Vocab Pass free for 30 days',
     body: "No card needed. After that, it's $5 a month. Start on Langsly, then select Sync now.",
     button: 'Start my free days',
+    trial: true,
   });
   const changed = offer({ ...trialPlan, trial_days: 14, price_display: '$6.50/month' });
   assert.match(changed.title, /14 days/);
@@ -217,6 +218,7 @@ test('no free days are promised after a used trial, with access, or from a serve
     const text = offer(payload);
     assert.doesNotMatch(JSON.stringify(text), /free/i);
     assert.equal(text.button, 'Subscribe on Langsly');
+    assert.equal(text.trial, false);
     assert.match(text.title, /\$5/);
   }
 });
